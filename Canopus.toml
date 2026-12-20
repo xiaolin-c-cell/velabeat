@@ -1,0 +1,17 @@
+schema = 1
+
+[module]
+id = "velabeat"
+version = "0.1.0"
+version_code = 1
+kind = "target"
+language = "c"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "触觉节拍器：用线性马达按模板 + BPM 打出短/长节拍，页面可开关、换节奏、调速"
+
+[build]
+sources = ["src/velabeat.c"]
+
+[targets]
+include = ["xiaomi-band-10-3.1.28", "xiaomi-band-10-3.1.33"]
