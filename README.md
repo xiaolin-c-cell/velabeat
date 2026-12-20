@@ -3,7 +3,7 @@
 用小米手环 10 的线性马达按模板 + BPM 打出节拍的小模块，带一个 Canopus 管理器里的设置页。
 
 - **模块名**：`velabeat`（`module_id` / 包名同）
-- **版本**：0.2.0（`version_code = 2`）
+- **版本**：0.2.1（`version_code = 3`）
 - **Canopus ABI**：2
 - **生命周期**：`removable`（可卸载）
 - **目标**：`xiaomi-band-10-3.1.28`、`xiaomi-band-10-3.1.33`（小米手环 10 / NFC 的 3.1.28 与 3.1.33 固件）
@@ -61,7 +61,7 @@
 - `on_activate`：读 KV → 写日志 → `ctx->ui->set_entry(&s_entry)` 注册页面
 - `on_event`：处理 `ACTIVATE` / `VALUE_CHANGED`，改状态后重绘页面
 - `render`：`tree_begin` → `navigation_page` + `switch_row` / `status_row` / `action_row` → `end` → `tree_commit`
-- `set_playing` / `beat_tick`：`ctx->time->timer_create(interval, periodic=true)` 驱动节拍，每次回调调用 `ctx->haptics->vibrate`
+- `set_playing` / `beat_tick`：`ctx->time->timer_create(interval, periodic=true)` 驱动节拍，每次回调走 `haptic_fire`（`vibrate` 返回 `ERR_UNSUPPORTED` 时回退 `vibrate_preset(CANOPUS_HAPTIC_CLICK)`）
 - `on_deactivate` / `on_stop`：停定时器、`haptics->cancel`、撤销页面入口、保存 KV
 
 ## 编译
@@ -75,8 +75,8 @@ canopus doctor                # 应全部 OK
 
 cd velabeat
 canopus build                 # 两个 target 各一份 ELF 到 build/<target>/velabeat.elf
-canopus package --build       # 生成 dist/velabeat-0.1.0.canopus
-canopus package verify dist/velabeat-0.1.0.canopus
+canopus package --build       # 生成 dist/velabeat-0.2.1.canopus
+canopus package verify dist/velabeat-0.2.1.canopus
 ```
 
 也可以单独构建某个 target：`canopus build --target xiaomi-band-10-3.1.28`。
@@ -85,10 +85,10 @@ canopus package verify dist/velabeat-0.1.0.canopus
 ### 本机已验证的输出
 
 ```
-build/xiaomi-band-10-3.1.28/velabeat.elf   5,317 resident bytes  sha256 98a0a913…0398c95c
-build/xiaomi-band-10-3.1.33/velabeat.elf   (同构)                 sha256 1c4c49b5…ade227a12
-dist/velabeat-0.2.0.canopus                50,176 B
-package OK: velabeat v0.2.0 (2 artifact(s))
+build/xiaomi-band-10-3.1.28/velabeat.elf   5,423 resident bytes  sha256 684494d3…0a974aac
+build/xiaomi-band-10-3.1.33/velabeat.elf   (同构)                 sha256 951e93ba…65985e96
+dist/velabeat-0.2.1.canopus                51,200 B
+package OK: velabeat v0.2.1 (2 artifact(s))
 ```
 
 ## 测试
@@ -98,7 +98,7 @@ package OK: velabeat v0.2.0 (2 artifact(s))
 `tests/host_harness.c` 用假的 `haptics` / `time` / `kv` / `log` 服务 + 真实的 `runtime/ui/canopus_ui.c` 把模块跑在 PC 上，逐个断言：
 
 1. `on_activate` 注册了标签为「触觉节拍」的页面入口
-2. 打开页面时提交 9 个节点的树，根节点 key=1
+2. 打开页面时提交 10 个节点的树，根节点 key=1
 3. 打开「播放」后创建 500 ms（= 60000 / 120 BPM）的周期定时器
 4. 手动触发 4 拍「脉冲」→ 2 次 `vibrate(20 ms)`
 5. 切到「心跳」后 4 拍 → 首拍 120 ms、第二拍 20 ms
@@ -110,6 +110,7 @@ package OK: velabeat v0.2.0 (2 artifact(s))
 11. 打开「蓝牙节拍」并播放 10 拍 → 发出 10 帧 `V1,…` 文本
 12. 模拟手机发 `+` → BPM 变 130；发 `P` → 停播
 13. 反激活 → 撤销 L2 注册与监听
+14. 振动回退：`vibrate` 返回 `ERR_UNSUPPORTED` 时，心跳 4 拍走 3 次 `CLICK` 预设（强拍 2 次 + 弱拍 1 次），敲一下也走 1 次预设
 
 运行：
 
@@ -127,7 +128,7 @@ clang -std=c11 -Wall -Wextra -Werror -g -O0 \
 
 1. AstroBox ≥ 2.2.5：直接把 `.canopus` 装到设备；旧版走 `canopus package --installer` 的安装器表盘
 2. 管理器里「安装模块」→ velabeat 详情「启用」→ 重启手环 → 再 Run
-3. 管理器 → velabeat → 「打开界面」调 BPM / 换模板；确认能振动
+3. 管理器 → velabeat → 「打开界面」调 BPM / 换模板；确认能振动（0.2.1 起自动回退到 `CLICK` 预设）
 
 如果管理器页面打不开或显示异常，大概率是手环 10 的 LVGL v8 对象创建地址尚未在真机上确认（见 target 的 `EVID-EMU-1028-002`：页面能建出来但显示黑屏），那属于框架/固件适配问题，不在本模块代码里。
 
@@ -135,9 +136,9 @@ clang -std=c11 -Wall -Wextra -Werror -g -O0 \
 
 - 源码仓库：https://github.com/xiaolin-c-cell/velabeat （本仓库）
 - 资源仓库：https://github.com/xiaolin-c-cell/velabeat-AstroBox-Release
-  （`manifest_v2.json`、`velabeat-0.1.0.canopus`、`icon.png`、`cover.png`）
-- 资源清单：`id = velabeat`，`restype = canopus`，设备 `xmb10` / `xmb10nfc` → 下载 `velabeat-0.1.0.canopus`
-- 已向 `AstralSightStudios/AstroBox-Repo` 提交 PR：https://github.com/AstralSightStudios/AstroBox-Repo/pull/3571 （`index_v2.csv` 追加一行，id=velabeat；0.2.0 起资源仓库 commit 为 `f505e91`）
+  （`manifest_v2.json`、`velabeat-0.2.1.canopus`、`icon.png`、`cover.png`、`media/preview_*.png`；当前 commit `733c05a`）
+- 资源清单：`id = velabeat`，`restype = canopus`，设备 `xmb10` / `xmb10nfc` → 下载 `velabeat-0.2.1.canopus`
+- 已向 `AstralSightStudios/AstroBox-Repo` 提交 PR：https://github.com/AstralSightStudios/AstroBox-Repo/pull/3599 （新流程：`tmp/xiaolin-c-cell/velabeat/` 下的 `request.json` + `resource.csv`；`repo_commit_hash = 733c05a`）
 
 注意官方源的两条硬规矩（`AstroBox-Repo/README.md`）：
 

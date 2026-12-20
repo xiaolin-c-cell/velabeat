@@ -1,5 +1,5 @@
 /*
- * velabeat — 触觉节拍器（Canopus 模块）0.2.0
+ * velabeat — 触觉节拍器（Canopus 模块）0.2.1
  *
  * 用 ctx->haptics 把短/长两档振动按「节奏模板 + BPM」拼成节拍，
  * ctx->time 的后台周期定时器逐拍推进（息屏也能继续），ctx->kv 记住设置。
@@ -12,13 +12,17 @@
  *   - 页面：第一屏（状态 / 播放 / 敲一下对齐 / 节奏 / 速度 / 蓝牙 / 更多设置），
  *     第二屏（蓝牙节拍开关、模式、已发帧、收到指令、上一个 / 下一个节奏、恢复默认）。
  *
+ * 0.2.1：
+ *   - 振动回退：手环 10 的振动平台只有预设入口，vibrate() 返回 ERR_UNSUPPORTED；
+ *     改用 vibrate_preset(CANOPUS_HAPTIC_CLICK) 打出点击脉冲（强拍连点两下）。
+ *
  * 目标：xiaomi-band-10-3.1.28 / xiaomi-band-10-3.1.33（o66 系）。
  */
 #include "canopus_module_entry.h"
 #include "canopus_ui.h"
 
 #define MODULE_NAME "velabeat"
-#define MODULE_VERSION "0.2.0"
+#define MODULE_VERSION "0.2.1"
 
 /* 页面上的事件 id */
 enum {
@@ -368,6 +372,21 @@ static int bt_link_state(const struct canopus_context_v1 *ctx)
 
 /* ------------------------------------------------------------------ 播放 */
 
+/* 触发一次振动。手环 10（o66）的振动平台是预设式的：vibrate() 返回
+ * ERR_UNSUPPORTED，只有 CANOPUS_HAPTIC_CLICK 预设可用（18ms 点击脉冲），
+ * 所以 vibrate 不可用时退回预设，强拍连点两下。 */
+static void haptic_fire(const struct canopus_context_v1 *ctx, uint32_t ms, int strong)
+{
+    if (ctx->haptics == 0) return;
+    if (ctx->haptics->vibrate != 0) {
+        if (ctx->haptics->vibrate(ctx, ms) != CANOPUS_SVC_ERR_UNSUPPORTED) return;
+    }
+    if (ctx->haptics->vibrate_preset != 0) {
+        (void)ctx->haptics->vibrate_preset(ctx, CANOPUS_HAPTIC_CLICK);
+        if (strong) (void)ctx->haptics->vibrate_preset(ctx, CANOPUS_HAPTIC_CLICK);
+    }
+}
+
 /* 每拍一次。息屏时后台定时器仍会回调；UI 心跳暂停时也继续。 */
 static void beat_tick(const struct canopus_context_v1 *ctx, int32_t timer_id, void *user_data)
 {
@@ -390,10 +409,10 @@ static void beat_tick(const struct canopus_context_v1 *ctx, int32_t timer_id, vo
     if (s_state.step >= len) s_state.step = 0u;
 
     if (beat == 'S') {
-        (void)ctx->haptics->vibrate(ctx, 20u);
+        haptic_fire(ctx, 20u, 0);
         s_state.beats++;
     } else if (beat == 'L') {
-        (void)ctx->haptics->vibrate(ctx, 120u);
+        haptic_fire(ctx, 120u, 1);
         s_state.beats++;
     }
     /* 实拍之后把拍点（含休止）发出去，手机侧能跟着打拍/亮灯 */
@@ -420,7 +439,7 @@ static void set_playing(const struct canopus_context_v1 *ctx, uint32_t on)
 static void tap_once(const struct canopus_context_v1 *ctx)
 {
     uint32_t now, dt;
-    if (ctx->haptics != 0) (void)ctx->haptics->vibrate(ctx, 20u);
+    haptic_fire(ctx, 20u, 0);
     if (ctx->time != 0 && ctx->time->monotonic_ms != 0) {
         now = ctx->time->monotonic_ms(ctx);
         if (s_state.last_tick != 0u) {

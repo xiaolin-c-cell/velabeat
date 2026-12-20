@@ -51,9 +51,14 @@ static int g_kv_writes;
 static const struct canopus_ui_entry_v1 *g_entry;
 
 /* haptics */
+static int g_vib_unsupported;
+static int g_vib_preset_count;
+static uint32_t g_vib_preset_last;
+
 static int32_t fb_vibrate(const struct canopus_context_v1 *ctx, uint32_t ms)
 {
     (void)ctx;
+    if (g_vib_unsupported) return CANOPUS_SVC_ERR_UNSUPPORTED;
     if (g_vib_count < (int)(sizeof(g_vib_ms) / sizeof(g_vib_ms[0]))) g_vib_ms[g_vib_count] = ms;
     g_vib_count++;
     return 0;
@@ -61,7 +66,7 @@ static int32_t fb_vibrate(const struct canopus_context_v1 *ctx, uint32_t ms)
 static int32_t fb_vibrate_pattern(const struct canopus_context_v1 *ctx, const uint16_t *p, uint32_t n)
 { (void)ctx; (void)p; (void)n; return 0; }
 static int32_t fb_vibrate_preset(const struct canopus_context_v1 *ctx, uint32_t preset)
-{ (void)ctx; (void)preset; return 0; }
+{ (void)ctx; g_vib_preset_count++; g_vib_preset_last = preset; return 0; }
 static int32_t fb_cancel(const struct canopus_context_v1 *ctx)
 { (void)ctx; g_vib_cancel++; return 0; }
 
@@ -290,6 +295,7 @@ int main(void)
     for (i = 0; i < 4; i++) g_timer_cb(&ctx, 7, 0);
     CHECK(g_vib_count - beats_before == 2, "4 拍里有 2 下短振");
     CHECK(g_vib_ms[beats_before] == 20u && g_vib_ms[beats_before + 1] == 20u, "短振时长 20ms");
+    CHECK(g_vib_preset_count == 0, "vibrate 可用时不走预设");
 
     /* 5. 切到心跳（L..S....L..S....）→ 4 拍里应是长振 120ms + 短振 20ms */
     ev.event_id = EV_NEXT;
@@ -363,6 +369,32 @@ int main(void)
     CHECK(s_descriptor.deactivate(&ctx) == 0, "第三次 deactivate");
     CHECK(g_bt_registered == 0, "deactivate 里撤销了 L2 注册");
     CHECK(g_connect_listening == 0, "deactivate 里清了 connect 监听");
+
+    /* 14. 手环 10 振动回退：vibrate 返回 ERR_UNSUPPORTED → 走 CLICK 预设
+     * 当前模板是心跳（L..S....），4 拍里长拍强 2 次 + 短拍 1 次 = 3 次预设点击 */
+    CHECK(s_descriptor.activate(&ctx) == 0, "第 4 次 activate 返回 0");
+    g_vib_unsupported = 1;
+    g_vib_preset_count = 0;
+    g_vib_preset_last = 0;
+    beats_before = g_vib_count;
+    ev.event_id = EV_PLAY;
+    CHECK(g_entry->on_event(&ctx, &uictx, &ev, 0) == CANOPUS_UI_OK, "回退测试里开始播放");
+    CHECK(g_timer_running, "回退测试里 timer 已启动");
+    for (i = 0; i < 4; i++) g_timer_cb(&ctx, 7, 0);
+    CHECK(g_vib_count - beats_before == 0, "vibrate 不支持时没有成功调用记录");
+    CHECK(g_vib_preset_count == 3, "心跳 4 拍走了 3 次 CLICK 预设（强拍 2 次 + 弱拍 1 次）");
+    CHECK(g_vib_preset_last == CANOPUS_HAPTIC_CLICK, "预设就是 CANOPUS_HAPTIC_CLICK");
+    ev.event_id = EV_PLAY;
+    CHECK(g_entry->on_event(&ctx, &uictx, &ev, 0) == CANOPUS_UI_OK, "回退测试里停止播放");
+    {
+        /* 敲一下对齐也走同一条回退路径 */
+        int before = g_vib_preset_count;
+        ev.event_id = EV_TAP;
+        CHECK(g_entry->on_event(&ctx, &uictx, &ev, 0) == CANOPUS_UI_OK, "回退测试里敲一下");
+        CHECK(g_vib_preset_count - before == 1, "敲一下走 1 次 CLICK 预设");
+    }
+    g_vib_unsupported = 0;
+    CHECK(s_descriptor.deactivate(&ctx) == 0, "第 4 次 deactivate");
 
     printf(g_fail ? "\nHOST HARNESS: FAILED\n" : "\nHOST HARNESS: ALL PASS\n");
     return g_fail;
