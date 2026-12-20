@@ -110,7 +110,7 @@ clang -std=c11 -Wall -Wextra -Werror -g -O0 \
 - 资源仓库：https://github.com/xiaolin-c-cell/velabeat-AstroBox-Release
   （`manifest_v2.json`、`velabeat-0.1.0.canopus`、`icon.png`、`cover.png`）
 - 资源清单：`id = velabeat`，`restype = canopus`，设备 `xmb10` / `xmb10nfc` → 下载 `velabeat-0.1.0.canopus`
-- 已向 `AstralSightStudios/AstroBox-Repo` 的 `index_v2.csv` 追加一行（id=velabeat）
+- 已向 `AstralSightStudios/AstroBox-Repo` 提交 PR：https://github.com/AstralSightStudios/AstroBox-Repo/pull/3571 （`index_v2.csv` 追加一行，id=velabeat）
 
 注意官方源的两条硬规矩（`AstroBox-Repo/README.md`）：
 
