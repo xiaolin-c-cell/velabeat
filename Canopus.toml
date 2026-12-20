@@ -2,13 +2,13 @@ schema = 1
 
 [module]
 id = "velabeat"
-version = "0.1.0"
-version_code = 1
+version = "0.2.0"
+version_code = 2
 kind = "target"
 language = "c"
 lifecycle = "removable"
 canopus_abi = "2"
-description = "触觉节拍器：用线性马达按模板 + BPM 打出短/长节拍，页面可开关、换节奏、调速"
+description = "触觉节拍器：线性马达按模板 + BPM 打节拍；后台定时器息屏继续；蓝牙 L2 通道每拍回传拍点并接受遥控；管理器页面可开关、换节奏、调速、敲击对齐"
 
 [build]
 sources = ["src/velabeat.c"]

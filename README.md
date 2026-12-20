@@ -3,7 +3,7 @@
 用小米手环 10 的线性马达按模板 + BPM 打出节拍的小模块，带一个 Canopus 管理器里的设置页。
 
 - **模块名**：`velabeat`（`module_id` / 包名同）
-- **版本**：0.1.0（`version_code = 1`）
+- **版本**：0.2.0（`version_code = 2`）
 - **Canopus ABI**：2
 - **生命周期**：`removable`（可卸载）
 - **目标**：`xiaomi-band-10-3.1.28`、`xiaomi-band-10-3.1.33`（小米手环 10 / NFC 的 3.1.28 与 3.1.33 固件）
@@ -13,14 +13,28 @@
 
 打开「触觉节拍器」页面（管理器 → velabeat → 打开界面）：
 
+主页（第一屏）：
+
 | 控件 | 作用 |
 | --- | --- |
+| 状态（状态行） | 播放中 / 已停止 |
 | 播放（开关） | 开始 / 停止打拍；停止时会取消正在进行的振动 |
+| 敲一下对齐 | 敲一下就短振一下；两次敲击的间隔换算成 BPM（取 5 的倍数，40–220） |
 | 节奏（状态行） | 当前模板：脉冲 / 心跳 / 进行曲 / SOS / 风铃 |
-| 速度（状态行） | 当前 BPM（40–220，每次 ±5） |
-| 上一个节奏 / 下一个节奏 | 循环切换模板，正在播放时立即按新模板继续 |
+| 速度（状态行） | 当前 BPM |
 | 慢一点 / 快一点 | BPM −5 / +5，正在播放时按新 BPM 重排定时器 |
-| 已振动（状态行） | 本次激活以来成功发出的振动次数 |
+| 蓝牙（状态行） | 手机链路：已连接 / 未连接 / 未知 / n/a |
+| 更多设置 | 切到第二屏 |
+
+更多设置（第二屏）：
+
+| 控件 | 作用 |
+| --- | --- |
+| 蓝牙节拍（开关） | 开：每拍发一帧蓝牙文本并把接收打开；关：不发 |
+| 模式（状态行） | 关 / 发拍点 |
+| 已发帧 / 收到指令（状态行） | 本次激活发出的帧数、收到的手机指令条数 |
+| 上一个节奏 / 下一个节奏 | 循环切换模板 |
+| 恢复默认 | 模板 0、120 BPM、蓝牙节拍关 |
 
 节奏模板（`.` 为休止，`S` 为 20 ms 短振，`L` 为 120 ms 长振）：
 
@@ -32,7 +46,15 @@
 | SOS | `SSS...LLL...SSS...` |
 | 风铃 | `S..S..S.S.S..` |
 
-设置（模板序号、BPM）存在模块自己的 KV 里，停用 / 重启后恢复。
+设置（模板序号、BPM、蓝牙节拍开关）存在模块自己的 KV 里，停用 / 重启后恢复。
+
+### 蓝牙节拍（0.2.0）
+
+- **下位机 → 手机**：每拍经 L2 模块通道 `0x44` 发一帧文本 `V1,<tpl>,<bpm>,<beat>`（`beat` 为 `S` / `L` / `.`，停播时发 `P`）。
+  手机侧收到后可以跟着打拍、亮灯、记录历史。若当前 Supervisor 支持 `ctx->connect`（CanopusConnect）且手机侧插件在监听本模块 id，则优先走它。
+- **手机 → 下位机**：向通道 `0x44` 发文本指令即可遥控——`P` 播放/暂停、`+` / `-` 调速 ±5、`N` / `B` 下/上一个模板、`S` 敲击对齐（两次间隔换算 BPM）、`Q` 查询（走 connect 时回一帧）。
+- 指令在模块/UI 任务上串行处理，处理完如果页面开着会立即重绘。
+- 注意：`0x40..0x4F` 是模块通道，`0x43` 被 Supervisor 管理通道占用；本模块固定用 `0x44`。手环 10 的 target 目前没有声明 L2 后端（官方文档说 connect 只在 .043 / .155 提供，`bt` 的 `l2_register_rx` 在无后端的目标返回 `ERR_UNSUPPORTED`），所以在手环 10 上这部分功能**取决于 Supervisor 是否提供 L2 通道**；模块对两种结果都做了降级（注册失败只是不发帧，`bt_link_state` 显示 `n/a`）。
 
 主要实现点在 `src/velabeat.c`：
 
@@ -63,10 +85,10 @@ canopus package verify dist/velabeat-0.1.0.canopus
 ### 本机已验证的输出
 
 ```
-build/xiaomi-band-10-3.1.28/velabeat.elf   14,528 B   sha256 36f94b89…f39d2e09
-build/xiaomi-band-10-3.1.33/velabeat.elf   (同构)
-dist/velabeat-0.1.0.canopus                35,840 B
-package OK: velabeat v0.1.0 (2 artifact(s))
+build/xiaomi-band-10-3.1.28/velabeat.elf   5,317 resident bytes  sha256 98a0a913…0398c95c
+build/xiaomi-band-10-3.1.33/velabeat.elf   (同构)                 sha256 1c4c49b5…ade227a12
+dist/velabeat-0.2.0.canopus                50,176 B
+package OK: velabeat v0.2.0 (2 artifact(s))
 ```
 
 ## 测试
@@ -83,6 +105,11 @@ package OK: velabeat v0.1.0 (2 artifact(s))
 6. 「快一点」→ BPM 变 125 并写回 KV，定时器间隔变 480 ms 且仍在运行
 7. 关闭「播放」→ 定时器被停掉并 `vibrate` cancel
 8. `on_deactivate` → 入口被撤销，配置已写回
+9. 再次激活 → 注册 L2 通道 `0x44` 接收、`connect->listen`
+10. 主页 10 个节点、更多设置 8 个节点
+11. 打开「蓝牙节拍」并播放 10 拍 → 发出 10 帧 `V1,…` 文本
+12. 模拟手机发 `+` → BPM 变 130；发 `P` → 停播
+13. 反激活 → 撤销 L2 注册与监听
 
 运行：
 
@@ -110,7 +137,7 @@ clang -std=c11 -Wall -Wextra -Werror -g -O0 \
 - 资源仓库：https://github.com/xiaolin-c-cell/velabeat-AstroBox-Release
   （`manifest_v2.json`、`velabeat-0.1.0.canopus`、`icon.png`、`cover.png`）
 - 资源清单：`id = velabeat`，`restype = canopus`，设备 `xmb10` / `xmb10nfc` → 下载 `velabeat-0.1.0.canopus`
-- 已向 `AstralSightStudios/AstroBox-Repo` 提交 PR：https://github.com/AstralSightStudios/AstroBox-Repo/pull/3571 （`index_v2.csv` 追加一行，id=velabeat）
+- 已向 `AstralSightStudios/AstroBox-Repo` 提交 PR：https://github.com/AstralSightStudios/AstroBox-Repo/pull/3571 （`index_v2.csv` 追加一行，id=velabeat；0.2.0 起资源仓库 commit 为 `f505e91`）
 
 注意官方源的两条硬规矩（`AstroBox-Repo/README.md`）：
 

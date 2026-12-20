@@ -115,6 +115,77 @@ static int32_t fb_kv_remove(const struct canopus_context_v1 *ctx, const char *k)
 { (void)ctx; (void)k; return 0; }
 static int32_t fb_kv_clear(const struct canopus_context_v1 *ctx) { (void)ctx; return 0; }
 
+/* bt */
+static int g_bt_registered;
+static int g_bt_rx_channel;
+static canopus_l2_rx_callback_t g_bt_rx_cb;
+static int g_bt_link;
+static int g_bt_sent_frames;
+static char g_bt_last_frame[96];
+static uint32_t g_bt_last_len;
+
+static int32_t fb_l2_send(const struct canopus_context_v1 *ctx, uint8_t ch, const void *p, uint16_t n)
+{
+    (void)ctx;
+    if (ch != 0x44u) return -22;
+    g_bt_sent_frames++;
+    if (n < sizeof(g_bt_last_frame)) {
+        memcpy(g_bt_last_frame, p, n);
+        g_bt_last_len = n;
+        g_bt_last_frame[n] = '\0';
+    }
+    return 0;
+}
+static int32_t fb_l2_register_rx(const struct canopus_context_v1 *ctx, uint8_t ch, canopus_l2_rx_callback_t cb, void *ud)
+{
+    (void)ctx; (void)ud;
+    if (ch != 0x44u) return -22;
+    if (cb == 0) { g_bt_registered = 0; g_bt_rx_cb = 0; return 0; }
+    g_bt_registered = 1;
+    g_bt_rx_channel = ch;
+    g_bt_rx_cb = cb;
+    return 0;
+}
+static int fb_bt_is_connected(const struct canopus_context_v1 *ctx) { (void)ctx; return g_bt_link; }
+static uint32_t fb_bt_adapter_state(const struct canopus_context_v1 *ctx) { (void)ctx; return 4u; }
+
+/* connect */
+static int g_connect_listening;   /* 本模块是否已 listen */
+static int g_connect_remote;      /* 手机侧有没有插件在听：0/1 */
+static int g_connect_sent;
+static char g_connect_last_frame[96];
+
+static int32_t fb_connect_send(const struct canopus_context_v1 *ctx, uint32_t kind, const void *data, uint32_t len)
+{
+    (void)ctx; (void)kind;
+    g_connect_sent++;
+    if (len < sizeof(g_connect_last_frame)) {
+        memcpy(g_connect_last_frame, data, len);
+        g_connect_last_frame[len] = '\0';
+    }
+    return 0;
+}
+static int32_t fb_connect_listen(const struct canopus_context_v1 *ctx, canopus_connect_callback_t cb, void *ud)
+{
+    (void)ctx; (void)ud;
+    g_connect_listening = (cb != 0) ? 1 : 0;
+    return 0;
+}
+static int fb_connect_remote_listening(const struct canopus_context_v1 *ctx) { (void)ctx; return g_connect_remote; }
+
+/* services 表：声明 time(v2) / connect(v1) 组可用 */
+static struct canopus_services_v1 g_services;
+
+static void init_services(struct canopus_context_v1 *ctx)
+{
+    memset(&g_services, 0, sizeof(g_services));
+    g_services.struct_size = sizeof(g_services);
+    g_services.group_version[CANOPUS_SVC_TIME] = 2u;
+    g_services.group_version[CANOPUS_SVC_CONNECT] = 1u;
+    g_services.group_version[CANOPUS_SVC_BLUETOOTH] = 1u;
+    ctx->services = &g_services;
+}
+
 /* log */
 static void fb_log(const struct canopus_context_v1 *ctx, uint32_t level, const char *message)
 { (void)ctx; (void)level; (void)message; }
@@ -165,6 +236,10 @@ int main(void)
         canopus_ui_node_set_style, canopus_ui_node_set_layout, fb_set_entry, fb_close_page,
         fb_route, canopus_ui_node_set_visual, fb_ui_control, fb_post
     };
+    static const struct canopus_bluetooth_obj bt = {
+        fb_l2_send, fb_l2_register_rx, fb_bt_is_connected, fb_bt_adapter_state };
+    static const struct canopus_connect_obj connect = {
+        fb_connect_send, fb_connect_listen, fb_connect_remote_listening };
     static const struct canopus_ui_backend_v1 backend = {
         sizeof(backend), CANOPUS_UI_ABI_MAJOR, CANOPUS_UI_ABI_MINOR, 0u, fb_apply, fb_backend_control };
     struct canopus_ui_context_v1 uictx;
@@ -182,6 +257,9 @@ int main(void)
     ctx.kv = &kv;
     ctx.log = &logger;
     ctx.ui = &ui;
+    ctx.bt = &bt;
+    ctx.connect = &connect;
+    init_services(&ctx);
 
     canopus_ui_context_init(&uictx, &backend, 0, 0, 0);
 
@@ -192,10 +270,10 @@ int main(void)
     CHECK(g_entry != 0, "activate 里调用了 ui->set_entry");
     CHECK(strcmp(g_entry->label, "触觉节拍") == 0, "页面标签是「触觉节拍」");
 
-    /* 2. 打开页面：树里有 9 个节点（1 页 + 1 开关 + 3 状态 + 4 动作行） */
+    /* 2. 打开页面：主页 10 个节点（1 页 + 状态 + 开关 + 敲一下 + 状态 + 状态 + 慢 + 快 + 蓝牙 + 更多） */
     CHECK(g_entry->on_open(&ctx, &uictx, 0) == CANOPUS_UI_OK, "on_open 提交了首棵树");
     CHECK(g_apply_count == 1, "backend 收到 1 次快照");
-    CHECK(g_snapshot.node_count == 9, "页面共 9 个节点");
+    CHECK(g_snapshot.node_count == 10, "页面共 10 个节点");
     CHECK(g_snapshot.nodes[0].key == 1u, "根节点是 navigation_page");
 
     /* 3. 打开播放开关 → 建 timer，拍距 = 60000/120 = 500ms */
@@ -238,6 +316,53 @@ int main(void)
     CHECK(s_descriptor.deactivate(&ctx) == 0, "deactivate 返回 0");
     CHECK(g_entry == 0, "deactivate 里清掉了页面入口");
     CHECK(g_kv_writes >= 2, "配置写回过 kv");
+
+    /* 9. 蓝牙：activate 应注册 0x44 接收 + connect 监听 */
+    CHECK(s_descriptor.activate(&ctx) == 0, "再次 activate 返回 0");
+    CHECK(g_bt_registered == 1 && g_bt_rx_channel == 0x44, "注册了 L2 模块通道 0x44 的接收");
+    CHECK(g_connect_listening == 1, "connect->listen 已调用");
+
+    /* 10. 主页 10 个节点（状态 / 播放 / 敲 / 状态 / 状态 / 慢 / 快 / 蓝牙 / 更多设置） */
+    CHECK(g_entry->on_open(&ctx, &uictx, 0) == CANOPUS_UI_OK, "on_open 第 2 次提交树");
+    CHECK(g_snapshot.node_count == 10, "主页 10 个节点");
+    CHECK(g_snapshot.nodes[g_snapshot.node_count - 1].key == 10u, "最后一个节点是「更多设置」");
+
+    /* 11. 打开蓝牙节拍（更多设置里 EV_BT_SEND 开关）→ 发一拍 */
+    /* 此时 s_state.bpm 应为 125（EE_FASTER 之后），确认一次 */
+    CHECK(s_state.bpm == 125, "当前 bpm 是 125");
+    ev.event_id = EV_BT_SEND;
+    CHECK(g_entry->on_event(&ctx, &uictx, &ev, 0) == CANOPUS_UI_OK, "蓝牙节拍开关");
+    /* 打开更多设置页 → 8 个节点 */
+    ev.event_id = EV_BT_ROLE;
+    CHECK(g_entry->on_event(&ctx, &uictx, &ev, 0) == CANOPUS_UI_OK, "切到更多设置页");
+    CHECK(g_snapshot.node_count == 8, "更多设置页 8 个节点");
+    /* 回到主页并打开播放 → 走 10 拍，应发 10 帧 L2 文本 */
+    ev.event_id = EV_BT_ROLE;
+    CHECK(g_entry->on_event(&ctx, &uictx, &ev, 0) == CANOPUS_UI_OK, "切回主页");
+    ev.event_id = EV_PLAY;
+    CHECK(g_entry->on_event(&ctx, &uictx, &ev, 0) == CANOPUS_UI_OK, "再次播放");
+    {
+        int before = g_bt_sent_frames;
+        for (i = 0; i < 10; i++) g_timer_cb(&ctx, 7, 0);
+        CHECK(g_bt_sent_frames - before == 10, "10 拍发了 10 帧蓝牙文本");
+        CHECK(strncmp(g_bt_last_frame, "V1,", 3) == 0 && g_bt_last_len > 6, "帧头是 V1,<tpl>,<bpm>,<beat>");
+    }
+
+    /* 12. 手机来的指令：+ → bpm+5; P → 停; N → 下一个模板 */
+    {
+        char cmd[4];
+        memcpy(cmd, "+", 1);
+        g_bt_rx_cb(&ctx, 0x44, cmd, 1, 0);
+        CHECK(s_state.bpm == 130, "手机 + 指令让 bpm 变 130");
+        memcpy(cmd, "P", 1);
+        g_bt_rx_cb(&ctx, 0x44, cmd, 1, 0);
+        CHECK(!g_timer_running, "手机 P 指令停表");
+    }
+
+    /* 13. 反激活：撤销 L2 注册、清监听 */
+    CHECK(s_descriptor.deactivate(&ctx) == 0, "第三次 deactivate");
+    CHECK(g_bt_registered == 0, "deactivate 里撤销了 L2 注册");
+    CHECK(g_connect_listening == 0, "deactivate 里清了 connect 监听");
 
     printf(g_fail ? "\nHOST HARNESS: FAILED\n" : "\nHOST HARNESS: ALL PASS\n");
     return g_fail;
